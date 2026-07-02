@@ -28,6 +28,14 @@
     "digital"
   ],
   "author": "A2Zweb <contact@a2zweb.co>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gcl-global/ucubix-nodejs-client.git"
+  },
+  "bugs": {
+    "url": "https://github.com/gcl-global/ucubix-nodejs-client/issues"
+  },
+  "homepage": "https://github.com/gcl-global/ucubix-nodejs-client#readme",
   "engines": {
     "node": ">=18.0.0"
   },
