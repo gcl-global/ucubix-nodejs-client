@@ -42,6 +42,20 @@ describe('SlidingWindowRateLimiter', () => {
     expect(elapsed).toBeLessThan(0.1);
   });
 
+  test('getWaitTime', async () => {
+    const limiter = new SlidingWindowRateLimiter(2, 60);
+
+    expect(limiter.getWaitTime()).toBe(0);
+    await limiter.waitIfNeeded();
+    expect(limiter.getWaitTime()).toBe(0);
+    await limiter.waitIfNeeded();
+    expect(limiter.getWaitTime()).toBeCloseTo(60.05, 0);
+
+    // Lowering the limit below current usage still reports a real wait, not 0
+    limiter.setMaxRequests(1);
+    expect(limiter.getWaitTime()).toBeGreaterThan(59);
+  });
+
   test('reset', async () => {
     const limiter = new SlidingWindowRateLimiter(5, 60);
 

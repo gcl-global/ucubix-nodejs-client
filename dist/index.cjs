@@ -86,21 +86,22 @@ var SlidingWindowRateLimiter = class {
   maxRequests;
   windowSeconds;
   timestamps = [];
+  /** Block until a request slot is available. Returns seconds waited. */
   async waitIfNeeded() {
-    this.pruneExpired();
-    let waited = 0;
-    if (this.timestamps.length >= this.maxRequests) {
-      const oldestInWindow = this.timestamps[0];
-      const waitUntil = oldestInWindow + this.windowSeconds * 1e3;
-      const sleepTime = waitUntil - Date.now() + 50;
-      if (sleepTime > 0) {
-        await new Promise((resolve) => setTimeout(resolve, sleepTime));
-        waited = sleepTime / 1e3;
-      }
-      this.pruneExpired();
+    const waited = this.getWaitTime();
+    if (waited > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waited * 1e3));
     }
     this.timestamps.push(Date.now());
     return waited;
+  }
+  /** Seconds waitIfNeeded() would block right now (0 if a slot is free). */
+  getWaitTime() {
+    this.pruneExpired();
+    const excess = this.timestamps.length - this.maxRequests;
+    if (excess < 0) return 0;
+    const freesSlotAt = this.timestamps[excess] + this.windowSeconds * 1e3;
+    return Math.max(0, freesSlotAt - Date.now() + 50) / 1e3;
   }
   canProceed() {
     this.pruneExpired();
@@ -151,6 +152,7 @@ var UcubixClient = class {
   rateLimitRemaining = null;
   rateLimitLimit = null;
   maxRetryOnRateLimit = 3;
+  maxRateLimitWait = 20;
   constructor(apiKey, baseUrl = DEFAULT_BASE_URL, httpClient = null) {
     this.apiKey = apiKey;
     this.baseUrl = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
@@ -244,7 +246,7 @@ var UcubixClient = class {
     const response = await this.doGet(`orders/${orderId}/order-items`, query);
     return this.parsePaginatedResponse(response, (item) => this.parseOrderItem(item));
   }
-  async createOrder(productUuid, quantity, regionCode, countryCode = null) {
+  async createOrder(productUuid, quantity, regionCode, countryCode = null, externalReference = null) {
     const body = {
       product_uuid: productUuid,
       quantity,
@@ -252,6 +254,9 @@ var UcubixClient = class {
     };
     if (countryCode !== null) {
       body.country_code = countryCode;
+    }
+    if (externalReference !== null) {
+      body.external_reference = externalReference;
     }
     const response = await this.doPost("orders", body);
     return this.parseCustomOrderResponse(response.data.order);
@@ -313,6 +318,17 @@ var UcubixClient = class {
   getMaxRetryOnRateLimit() {
     return this.maxRetryOnRateLimit;
   }
+  /**
+   * Max total seconds to wait per request (client-side throttle + 429 Retry-After sleeps). null = no limit.
+   * If the next wait would exceed it, RateLimitError is thrown immediately instead of sleeping.
+   */
+  setMaxRateLimitWait(seconds) {
+    this.maxRateLimitWait = seconds;
+    return this;
+  }
+  getMaxRateLimitWait() {
+    return this.maxRateLimitWait;
+  }
   getRateLimitRemaining() {
     return this.rateLimitRemaining;
   }
@@ -357,6 +373,7 @@ var UcubixClient = class {
               countryName: c.country_name,
               countryCode: c.country_code,
               price: c.price !== null ? Number(c.price) : null,
+              estimatedCost: c.estimated_cost != null ? Number(c.estimated_cost) : null,
               currencyCode: c.currency_code,
               isPromotion: c.is_promotion,
               originalPrice: c.original_price !== null ? Number(c.original_price) : null,
@@ -516,8 +533,16 @@ var UcubixClient = class {
   }
   async executeWithRateLimitRetry(method, endpoint, options = {}) {
     let attempts = 0;
+    let waited = 0;
     while (true) {
-      await this.rateLimiter.waitIfNeeded();
+      const limiterWait = this.rateLimiter.getWaitTime();
+      if (this.maxRateLimitWait !== null && waited + limiterWait > this.maxRateLimitWait) {
+        throw new RateLimitError(
+          `Client-side rate limit wait of ${limiterWait.toFixed(1)}s plus ${waited.toFixed(1)}s already waited exceeds max wait of ${this.maxRateLimitWait}s`,
+          Math.ceil(limiterWait)
+        );
+      }
+      waited += await this.rateLimiter.waitIfNeeded();
       try {
         const response = await this.makeRequest(method, endpoint, options);
         this.extractRateLimitHeaders(response.headers);
@@ -538,7 +563,14 @@ var UcubixClient = class {
               );
             }
             const retryAfter = this.parseRetryAfter(err.headers ?? {}) ?? 1;
+            if (this.maxRateLimitWait !== null && waited + retryAfter > this.maxRateLimitWait) {
+              throw new RateLimitError(
+                `Rate limit exceeded; Retry-After ${retryAfter}s plus ${waited.toFixed(1)}s already waited exceeds max wait of ${this.maxRateLimitWait}s`,
+                retryAfter
+              );
+            }
             await new Promise((resolve) => setTimeout(resolve, retryAfter * 1e3));
+            waited += retryAfter;
             continue;
           }
           this.throwApiError(err.statusCode, err.body);

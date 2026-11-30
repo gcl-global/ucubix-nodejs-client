@@ -6,26 +6,29 @@ export class SlidingWindowRateLimiter {
     private readonly windowSeconds: number = 60,
   ) {}
 
+  /** Block until a request slot is available. Returns seconds waited. */
   async waitIfNeeded(): Promise<number> {
-    this.pruneExpired();
+    const waited = this.getWaitTime();
 
-    let waited = 0;
-
-    if (this.timestamps.length >= this.maxRequests) {
-      const oldestInWindow = this.timestamps[0]!;
-      const waitUntil = oldestInWindow + this.windowSeconds * 1000;
-      const sleepTime = waitUntil - Date.now() + 50;
-
-      if (sleepTime > 0) {
-        await new Promise<void>((resolve) => setTimeout(resolve, sleepTime));
-        waited = sleepTime / 1000;
-      }
-
-      this.pruneExpired();
+    if (waited > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, waited * 1000));
     }
 
     this.timestamps.push(Date.now());
     return waited;
+  }
+
+  /** Seconds waitIfNeeded() would block right now (0 if a slot is free). */
+  getWaitTime(): number {
+    this.pruneExpired();
+
+    const excess = this.timestamps.length - this.maxRequests;
+    if (excess < 0) return 0;
+
+    // Wait until enough old requests leave the window to free one slot
+    const freesSlotAt = this.timestamps[excess]! + this.windowSeconds * 1000;
+
+    return Math.max(0, freesSlotAt - Date.now() + 50) / 1000; // 50ms buffer
   }
 
   canProceed(): boolean {

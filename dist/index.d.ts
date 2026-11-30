@@ -141,6 +141,7 @@ interface CountryPrice {
     readonly countryName: string;
     readonly countryCode: string;
     readonly price: number | null;
+    readonly estimatedCost: number | null;
     readonly currencyCode: string | null;
     readonly isPromotion: boolean;
     readonly originalPrice: number | null;
@@ -182,7 +183,10 @@ declare class SlidingWindowRateLimiter {
     private readonly windowSeconds;
     private timestamps;
     constructor(maxRequests?: number, windowSeconds?: number);
+    /** Block until a request slot is available. Returns seconds waited. */
     waitIfNeeded(): Promise<number>;
+    /** Seconds waitIfNeeded() would block right now (0 if a slot is free). */
+    getWaitTime(): number;
     canProceed(): boolean;
     remaining(): number;
     adaptFromServerLimit(serverLimit: number): void;
@@ -224,6 +228,7 @@ declare class UcubixClient {
     private rateLimitRemaining;
     private rateLimitLimit;
     private maxRetryOnRateLimit;
+    private maxRateLimitWait;
     constructor(apiKey: string, baseUrl?: string, httpClient?: HttpClient | null);
     getOrganisation(): Promise<Organisation>;
     getProducts(filters?: Partial<Record<ProductFilter, string>>, page?: number, perPage?: number, sort?: string | null): Promise<PaginatedResponse<Product>>;
@@ -238,7 +243,7 @@ declare class UcubixClient {
     getOrders(filters?: Partial<Record<OrderFilter, string>>, page?: number, perPage?: number, sort?: string): Promise<PaginatedResponse<Order>>;
     getOrder(id: string): Promise<Order>;
     getOrderItems(orderId: string, page?: number, perPage?: number): Promise<PaginatedResponse<OrderItem>>;
-    createOrder(productUuid: string, quantity: number, regionCode: string, countryCode?: string | null): Promise<Order>;
+    createOrder(productUuid: string, quantity: number, regionCode: string, countryCode?: string | null, externalReference?: string | null): Promise<Order>;
     updateOrder(id: string, quantity: number): Promise<Order>;
     cancelOrder(id: string): Promise<boolean>;
     getLicenseKey(id: string): Promise<LicenseKey>;
@@ -250,6 +255,12 @@ declare class UcubixClient {
     getFranchises(page?: number, perPage?: number, sort?: string | null): Promise<PaginatedResponse<Franchise>>;
     setMaxRetryOnRateLimit(max: number): this;
     getMaxRetryOnRateLimit(): number;
+    /**
+     * Max total seconds to wait per request (client-side throttle + 429 Retry-After sleeps). null = no limit.
+     * If the next wait would exceed it, RateLimitError is thrown immediately instead of sleeping.
+     */
+    setMaxRateLimitWait(seconds: number | null): this;
+    getMaxRateLimitWait(): number | null;
     getRateLimitRemaining(): number | null;
     getRateLimitLimit(): number | null;
     canMakeRequest(): boolean;

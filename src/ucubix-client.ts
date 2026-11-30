@@ -76,6 +76,7 @@ export class UcubixClient {
   private rateLimitRemaining: number | null = null;
   private rateLimitLimit: number | null = null;
   private maxRetryOnRateLimit = 3;
+  private maxRateLimitWait: number | null = 20;
 
   constructor(apiKey: string, baseUrl: string = DEFAULT_BASE_URL, httpClient: HttpClient | null = null) {
     this.apiKey = apiKey;
@@ -296,6 +297,19 @@ export class UcubixClient {
 
   getMaxRetryOnRateLimit(): number {
     return this.maxRetryOnRateLimit;
+  }
+
+  /**
+   * Max total seconds to wait per request (client-side throttle + 429 Retry-After sleeps). null = no limit.
+   * If the next wait would exceed it, RateLimitError is thrown immediately instead of sleeping.
+   */
+  setMaxRateLimitWait(seconds: number | null): this {
+    this.maxRateLimitWait = seconds;
+    return this;
+  }
+
+  getMaxRateLimitWait(): number | null {
+    return this.maxRateLimitWait;
   }
 
   getRateLimitRemaining(): number | null {
@@ -541,10 +555,19 @@ export class UcubixClient {
     options: { query?: Record<string, string | number>; body?: unknown } = {},
   ): Promise<JsonData> {
     let attempts = 0;
+    let waited = 0;
 
     // eslint-disable-next-line no-constant-condition
     while (true) {
-      await this.rateLimiter.waitIfNeeded();
+      const limiterWait = this.rateLimiter.getWaitTime();
+      if (this.maxRateLimitWait !== null && waited + limiterWait > this.maxRateLimitWait) {
+        throw new RateLimitError(
+          `Client-side rate limit wait of ${limiterWait.toFixed(1)}s plus ${waited.toFixed(1)}s already waited exceeds max wait of ${this.maxRateLimitWait}s`,
+          Math.ceil(limiterWait),
+        );
+      }
+
+      waited += await this.rateLimiter.waitIfNeeded();
 
       try {
         const response = await this.makeRequest(method, endpoint, options);
@@ -571,7 +594,15 @@ export class UcubixClient {
             }
 
             const retryAfter = this.parseRetryAfter(err.headers ?? {}) ?? 1;
+            if (this.maxRateLimitWait !== null && waited + retryAfter > this.maxRateLimitWait) {
+              throw new RateLimitError(
+                `Rate limit exceeded; Retry-After ${retryAfter}s plus ${waited.toFixed(1)}s already waited exceeds max wait of ${this.maxRateLimitWait}s`,
+                retryAfter,
+              );
+            }
+
             await new Promise<void>((resolve) => setTimeout(resolve, retryAfter * 1000));
+            waited += retryAfter;
             continue;
           }
 

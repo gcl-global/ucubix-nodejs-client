@@ -486,6 +486,35 @@ describe('Rate Limiting & Error Handling', () => {
     await expect(client.getOrganisation()).rejects.toThrow(RateLimitError);
   });
 
+  test('429 Retry-After exceeding max wait throws without sleeping', async () => {
+    const client = createClient([
+      { statusCode: 429, headers: { 'Retry-After': '30' }, body: { message: 'Rate limited' } },
+    ]);
+    client.setMaxRateLimitWait(5);
+
+    const start = Date.now();
+    await expect(client.getOrganisation()).rejects.toMatchObject({ name: 'RateLimitError', retryAfter: 30 });
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  test('sliding window wait exceeding max wait throws without sleeping', async () => {
+    const org = { data: { organisation: { uuid: 'x', name: 'Test' }, summary: { currencies: 1, total_usd_equivalent: '500.00' }, credit_lines: [{ currency: 'USD', balance: '500.00' }] } };
+    const client = createClient([jsonResponse(org), jsonResponse(org)]);
+    client.setRequestsPerMinute(1).setMaxRateLimitWait(5);
+
+    await client.getOrganisation(); // fills the only slot
+
+    const start = Date.now();
+    const err = await client.getOrganisation().catch((e: unknown) => e); // would need ~60s
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAfter).toBeGreaterThan(5);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  test('max rate limit wait defaults to 20s', () => {
+    expect(createClient([]).getMaxRateLimitWait()).toBe(20);
+  });
+
   test('401 throws AuthenticationError', async () => {
     const client = createClient([
       { statusCode: 401, body: { error: { message: 'Unauthorized' } } },

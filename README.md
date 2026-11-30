@@ -447,7 +447,7 @@ try {
     console.log(err.field);   // field name if provided
 
   } else if (err instanceof RateLimitError) {
-    // 429 Too Many Requests (after all retries exhausted)
+    // 429 Too Many Requests (retries exhausted, or waiting would exceed max rate limit wait)
     console.log(err.retryAfter); // seconds to wait
 
   } else if (err instanceof ApiError) {
@@ -498,6 +498,11 @@ Reactive handling: if the server returns `429 Too Many Requests`, the client aut
 ```ts
 // Configure max retries (default: 3)
 client.setMaxRetryOnRateLimit(5);
+
+// Cap total seconds a request may wait, across the client-side sliding window
+// and 429 Retry-After sleeps (default: 20, null = no cap). If the next wait would
+// exceed it, RateLimitError is thrown immediately instead of sleeping.
+client.setMaxRateLimitWait(10);
 ```
 
 ### 3. Server Header Tracking
