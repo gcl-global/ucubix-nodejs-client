@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file. Dates are d
 
 #### [v1.2.0](https://github.com/gcl-global/ucubix-nodejs-client/compare/v1.1.0...v1.2.0)
 
+- Add release-it and GitHub Actions publishing [`fed46e5`](https://github.com/gcl-global/ucubix-nodejs-client/commit/fed46e59b072e2cb93ddf1d3ce68fa786168968b)
+- Build dist in CI instead of committing it [`c914659`](https://github.com/gcl-global/ucubix-nodejs-client/commit/c91465905c0f38e8a7808dd5e294eee3a71d5fa0)
 - Add include support, new endpoints; bump 1.2.0 [`14ecdf1`](https://github.com/gcl-global/ucubix-nodejs-client/commit/14ecdf1d38451a325bce7d3a738428a95c3151b9)
 
 #### [v1.1.0](https://github.com/gcl-global/ucubix-nodejs-client/compare/v1.0.2...v1.1.0)
