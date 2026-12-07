@@ -614,6 +614,24 @@ npm install
 npm test
 ```
 
+## Releasing
+
+Releases are cut locally with [release-it](https://github.com/release-it/release-it) and published to npm by
+GitHub Actions, with [provenance](https://docs.npmjs.com/generating-provenance-statements).
+
+```bash
+GITHUB_TOKEN=... npm run release   # or: npm run release -- minor
+```
+
+From a clean, up-to-date `master` this runs the typecheck and tests, bumps `package.json`, syncs the `VERSION`
+constant, rebuilds `dist/`, updates `CHANGELOG.md`, commits `Release X.Y.Z`, tags `vX.Y.Z`, pushes, and creates
+the GitHub release. Without `GITHUB_TOKEN`, release-it opens the GitHub release form in the browser instead.
+
+The pushed tag triggers [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which checks the tag
+matches `package.json`, runs the tests and publishes. npm authenticates through a
+[trusted publisher](https://docs.npmjs.com/trusted-publishers) for this repository and workflow, or an
+`NPM_TOKEN` repository secret if one is set.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

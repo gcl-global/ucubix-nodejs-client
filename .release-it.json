@@ -1,0 +1,24 @@
+{
+  "$schema": "https://unpkg.com/release-it@21/schema/release-it.json",
+  "git": {
+    "requireBranch": "master",
+    "requireCleanWorkingDir": true,
+    "requireUpstream": true,
+    "requireCommits": true,
+    "commitMessage": "Release ${version}",
+    "tagName": "v${version}",
+    "tagAnnotation": "Release ${version}",
+    "changelog": "npx auto-changelog --stdout --unreleased-only --commit-limit false --hide-credit"
+  },
+  "github": {
+    "release": true,
+    "releaseName": "v${version}"
+  },
+  "npm": {
+    "publish": false
+  },
+  "hooks": {
+    "before:init": ["npm run typecheck", "npm test"],
+    "after:bump": ["node scripts/sync-version.mjs", "npm run build", "npx auto-changelog -p --commit-limit false --hide-credit"]
+  }
+}
