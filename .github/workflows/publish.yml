@@ -43,9 +43,13 @@ jobs:
       - name: Run tests
         run: npm test
 
+      # dist/ is not committed; it is built here and only exists in the npm package.
+      - name: Build
+        run: npm run build
+
       - name: Publish
         # With a trusted publisher configured, NPM_TOKEN stays unset and npm
-        # authenticates through OIDC. prepublishOnly runs the build.
+        # authenticates through OIDC.
         run: |
           if [ -n "$NPM_TOKEN" ]; then echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" >> ~/.npmrc; fi
           npm publish --provenance --access public

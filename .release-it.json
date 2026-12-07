@@ -18,7 +18,7 @@
     "publish": false
   },
   "hooks": {
-    "before:init": ["npm run typecheck", "npm test"],
-    "after:bump": ["node scripts/sync-version.mjs", "npm run build", "npx auto-changelog -p --commit-limit false --hide-credit"]
+    "before:init": ["npm run typecheck", "npm test", "npm run build"],
+    "after:bump": ["node scripts/sync-version.mjs", "npx auto-changelog -p --commit-limit false --hide-credit"]
   }
 }

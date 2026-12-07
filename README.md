@@ -623,12 +623,13 @@ GitHub Actions, with [provenance](https://docs.npmjs.com/generating-provenance-s
 GITHUB_TOKEN=... npm run release   # or: npm run release -- minor
 ```
 
-From a clean, up-to-date `master` this runs the typecheck and tests, bumps `package.json`, syncs the `VERSION`
-constant, rebuilds `dist/`, updates `CHANGELOG.md`, commits `Release X.Y.Z`, tags `vX.Y.Z`, pushes, and creates
-the GitHub release. Without `GITHUB_TOKEN`, release-it opens the GitHub release form in the browser instead.
+From a clean, up-to-date `master` this runs the typecheck, tests and build, bumps `package.json`, syncs the
+`VERSION` constant, updates `CHANGELOG.md`, commits `Release X.Y.Z`, tags `vX.Y.Z`, pushes, and creates the
+GitHub release. Without `GITHUB_TOKEN`, release-it opens the GitHub release form in the browser instead.
 
 The pushed tag triggers [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which checks the tag
-matches `package.json`, runs the tests and publishes. npm authenticates through a
+matches `package.json`, runs the tests, builds `dist/` and publishes. `dist/` is not committed; it only exists in
+the published package. npm authenticates through a
 [trusted publisher](https://docs.npmjs.com/trusted-publishers) for this repository and workflow, or an
 `NPM_TOKEN` repository secret if one is set.
 
