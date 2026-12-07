@@ -1,6 +1,22 @@
 // Client
-export { UcubixClient, VERSION, DEFAULT_BASE_URL } from './ucubix-client.js';
-export type { HttpClient, HttpResponse, RateLimitState } from './ucubix-client.js';
+export {
+  UcubixClient,
+  VERSION,
+  DEFAULT_BASE_URL,
+  PRODUCT_INCLUDES,
+  ORDER_INCLUDES,
+  ORDER_ITEM_INCLUDES,
+  CATEGORY_INCLUDES,
+} from './ucubix-client.js';
+export type {
+  HttpClient,
+  HttpResponse,
+  RateLimitState,
+  ProductInclude,
+  OrderInclude,
+  OrderItemInclude,
+  CategoryInclude,
+} from './ucubix-client.js';
 
 // DTOs
 export type { Category } from './dto/category.js';

@@ -80,11 +80,11 @@ console.log(org.summary.totalUsdEquivalent);
 
 | Method | Returns |
 |---|---|
-| `getProducts(filters?, page?, perPage?, sort?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Product`](#product)`>` |
-| `getProduct(id)` | [`Product`](#product) |
+| `getProducts(filters?, page?, perPage?, sort?, include?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Product`](#product)`>` |
+| `getProduct(id, include?)` | [`Product`](#product) |
 | `getProductPhotos(id, page?, perPage?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Media`](#media)`>` |
 | `getProductScreenshots(id, page?, perPage?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Media`](#media)`>` |
-| `getProductCategories(id, page?, perPage?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Category`](#category)`>` |
+| `getProductCategories(id, page?, perPage?, include?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Category`](#category)`>` |
 | `getProductPublishers(id, page?, perPage?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Publisher`](#publisher--developer)`>` |
 | `getProductPlatforms(id, page?, perPage?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Platform`](#platform)`>` |
 | `getProductFranchises(id, page?, perPage?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Franchise`](#franchise)`>` |
@@ -113,15 +113,20 @@ const products = await client.getProducts(
 
 const product = await client.getProduct('product-uuid');
 const photos  = await client.getProductPhotos('product-uuid');
+
+// Load related resources in the same request (see "Including Related Resources")
+const withRelations = await client.getProduct('product-uuid', ['categories', 'platforms', 'photos']);
 ```
 
 ### Orders
 
 | Method | Returns |
 |---|---|
-| `getOrders(filters?, page?, perPage?, sort?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Order`](#order)`>` |
-| `getOrder(id)` | [`Order`](#order) |
-| `getOrderItems(orderId, page?, perPage?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`OrderItem`](#orderitem)`>` |
+| `getOrders(filters?, page?, perPage?, sort?, include?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Order`](#order)`>` |
+| `getOrder(id, include?)` | [`Order`](#order) |
+| `getOrderItems(orderId, page?, perPage?, include?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`OrderItem`](#orderitem)`>` |
+| `getAllOrderItems(page?, perPage?, sort?, include?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`OrderItem`](#orderitem)`>` |
+| `getOrderItem(id, include?)` | [`OrderItem`](#orderitem) |
 | `createOrder(productUuid, quantity, regionCode, countryCode?, externalReference?)` | [`Order`](#order) |
 | `updateOrder(id, quantity)` | [`Order`](#order) |
 | `cancelOrder(id)` | `boolean` |
@@ -139,6 +144,11 @@ const photos  = await client.getProductPhotos('product-uuid');
 const orders = await client.getOrders({ code: 'ORD-001' }, 1, 15, '-order_date');
 const order  = await client.getOrder('order-uuid');
 const items  = await client.getOrderItems('order-uuid');
+const withItems = await client.getOrder('order-uuid', ['order-items']);
+
+// Order items across all orders; sort: id, created_at, updated_at, fulfilled_at (prefix - for desc)
+const allItems = await client.getAllOrderItems(1, 15, '-fulfilled_at', ['order']);
+const item     = await client.getOrderItem('order-item-uuid', ['order']);
 
 const order = await client.createOrder('product-uuid', 5, 'NorthAmerica', 'us');
 const order = await client.updateOrder('order-uuid', 10);
@@ -161,7 +171,8 @@ const keys = await client.getBulkLicenseKeys(['uuid-1', 'uuid-2']); // up to 100
 
 | Method | Returns |
 |---|---|
-| `getCategories(page?, perPage?, sort?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Category`](#category)`>` |
+| `getCategories(page?, perPage?, sort?, include?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Category`](#category)`>` |
+| `getCategory(id, include?)` | [`Category`](#category) |
 | `getPublishers(page?, perPage?, sort?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Publisher`](#publisher--developer)`>` |
 | `getPlatforms(page?, perPage?, sort?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Platform`](#platform)`>` |
 | `getDevelopers(page?, perPage?, sort?)` | [`PaginatedResponse`](#paginatedresponse)`<`[`Developer`](#publisher--developer)`>` |
@@ -169,11 +180,44 @@ const keys = await client.getBulkLicenseKeys(['uuid-1', 'uuid-2']); // up to 100
 
 ```ts
 const categories = await client.getCategories(1, 15, 'name');
+const category   = await client.getCategory('category-uuid', ['parent', 'children']);
 const publishers = await client.getPublishers();
 const platforms  = await client.getPlatforms();
 const developers = await client.getDevelopers();
 const franchises = await client.getFranchises();
 ```
+
+### Including Related Resources
+
+Endpoints that support JSON:API compound documents take an `include` array. The client sends it as
+`?include=a,b`, resolves the returned `included` resources and attaches them to the results as typed
+objects, so there is no need for one extra request per relationship.
+
+| Method | Allowed `include` values (type) | Populates |
+|---|---|---|
+| `getProducts()`, `getProduct()` | `categories`, `publishers`, `developers`, `franchises`, `platforms`, `photos`, `screenshots` (`ProductInclude`) | [`Product`](#product)`.categories`, `.publishers`, ... |
+| `getOrders()`, `getOrder()` | `order-items` (`OrderInclude`) | [`Order`](#order)`.orderItems` |
+| `getOrderItems()`, `getAllOrderItems()`, `getOrderItem()` | `order` (`OrderItemInclude`) | [`OrderItem`](#orderitem)`.order` |
+| `getCategories()`, `getCategory()`, `getProductCategories()` | `parent`, `children` (`CategoryInclude`) | [`Category`](#category)`.parent`, `.children` |
+
+Values are type-checked, and unknown values also throw an `Error` at runtime before any request is sent.
+A relationship property is absent (`undefined`) when not requested, an empty array (or `null` for
+`parent` / `order`) when requested but empty. Included resources are not expanded further.
+
+```ts
+const products = await client.getProducts({ search: 'Game' }, 1, 15, null, ['publishers', 'platforms']);
+for (const product of products.data) {
+  console.log(product.name, product.platforms!.map((p) => p.name).join(', '));
+}
+
+const order = await client.getOrder('order-uuid', ['order-items']);
+order.orderItems!.forEach((item) => console.log(item.licenseKeyUuid));
+
+const categories = await client.getCategories(1, 15, null, ['parent', 'children']);
+```
+
+The allowed lists are exported as `PRODUCT_INCLUDES`, `ORDER_INCLUDES`, `ORDER_ITEM_INCLUDES` and
+`CATEGORY_INCLUDES` (also available as static properties on `UcubixClient`).
 
 ---
 
@@ -215,6 +259,13 @@ All types are exported as TypeScript interfaces with `readonly` properties.
 | `createdAt` | `string \| null` | ISO 8601 |
 | `regionalPricing` | [`RegionalPricing[]`](#regionalpricing) | Only on single-resource requests |
 | `metadata` | [`ProductMetadata`](#productmetadata)` \| null` | System requirements, SteamDB |
+| `categories?` | [`Category[]`](#category) | Only with `include: ['categories']` |
+| `publishers?` | [`Publisher[]`](#publisher--developer) | Only with `include: ['publishers']` |
+| `developers?` | [`Developer[]`](#publisher--developer) | Only with `include: ['developers']` |
+| `franchises?` | [`Franchise[]`](#franchise) | Only with `include: ['franchises']` |
+| `platforms?` | [`Platform[]`](#platform) | Only with `include: ['platforms']` |
+| `photos?` | [`Media[]`](#media) | Only with `include: ['photos']` |
+| `screenshots?` | [`Media[]`](#media) | Only with `include: ['screenshots']` |
 
 ### RegionalPricing
 
@@ -283,6 +334,7 @@ All types are exported as TypeScript interfaces with `readonly` properties.
 | `deliveredAt` | `string \| null` | |
 | `distributionModel` | `string \| null` | `"sale"`, `"consignment"` |
 | `rejectionNote` | `string \| null` | |
+| `orderItems?` | [`OrderItem[]`](#orderitem) | Only with `include: ['order-items']` |
 
 Helper: `getOrderStatus(order)` returns `OrderStatus`.
 
@@ -297,6 +349,7 @@ Helper: `getOrderStatus(order)` returns `OrderStatus`.
 | `fulfilledAt` | `string \| null` | |
 | `createdAt` | `string \| null` | |
 | `updatedAt` | `string \| null` | |
+| `order?` | [`Order`](#order)` \| null` | Only with `include: ['order']` |
 
 Helper: `hasLicenseKey(item)` returns `boolean`.
 
@@ -340,6 +393,8 @@ Helper: `hasLicenseKey(item)` returns `boolean`.
 | `name` | `string` |
 | `parentId` | `string \| null` |
 | `childIds` | `string[]` |
+| `parent?` | [`Category`](#category)` \| null` — only with `include: ['parent']` |
+| `children?` | [`Category[]`](#category) — only with `include: ['children']` |
 
 ### Publisher / Developer
 

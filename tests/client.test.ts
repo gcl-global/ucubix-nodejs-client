@@ -6,6 +6,7 @@ import {
   RateLimitError,
   ValidationError,
   hasLicenseKey,
+  PRODUCT_INCLUDES,
 } from '../src/index.js';
 import { MockHttpClient, jsonResponse, paginatedMeta } from './mock-http-client.js';
 
@@ -430,6 +431,318 @@ describe('Catalog Dictionaries', () => {
 
     const result = await client.getFranchises();
     expect(result.data[0]!.name).toBe('Test Franchise');
+  });
+});
+
+// =========================================================================
+// Includes (compound documents)
+// =========================================================================
+
+describe('Includes', () => {
+  function createClientWithMock(responses: ConstructorParameters<typeof MockHttpClient>[0]) {
+    const mock = new MockHttpClient(responses);
+    return { client: new UcubixClient('test-api-key', 'https://ucubix.com/api/v1/', mock), mock };
+  }
+
+  const productAttributes = (name: string) => ({
+    name, summary: null, description: null, release_date: null, type: 'Game', created_at: null, metadata: null,
+  });
+
+  const orderAttributes = (code = 'ORD-001') => ({
+    code, external_reference: null, external_reference_attempt: null,
+    status: 'pending', total_price: 100, srp: 100, estimated_cost: 80,
+    items_count: 1, currency_code: 'USD', order_date: '2026-04-06T12:00:00.000000Z',
+    approved_at: null, rejected_at: null, delivered_at: null,
+    distribution_model: 'sale', rejection_note: null,
+  });
+
+  const orderItemAttributes = () => ({
+    price: 100, country_code: 'SG', license_key_uuid: null, fulfilled_at: null,
+    created_at: '2026-04-07T10:00:00.000000Z', updated_at: '2026-04-07T10:00:00.000000Z',
+  });
+
+  const media = (id: string) => ({
+    type: 'media', id,
+    attributes: { name: id, file_name: `${id}.jpg`, collection_name: 'photos', mime_type: 'image/jpeg', disk: 's3', size: 1, order_column: 1, url: `https://img/${id}.jpg`, created_at: null, updated_at: null },
+  });
+
+  test('getProduct with includes', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: {
+          id: 'prod-uuid', type: 'products', attributes: productAttributes('Test Game'),
+          relationships: {
+            categories: { data: [{ type: 'product-categories', id: 'cat1' }] },
+            publishers: { data: [{ type: 'publishers', id: 'pub1' }] },
+            photos: { data: [{ type: 'media', id: 'ph1' }, { type: 'media', id: 'ph2' }] },
+            screenshots: { data: [] },
+          },
+        },
+        included: [
+          { type: 'product-categories', id: 'cat1', attributes: { name: 'Action', parent_id: null, child_ids: [] } },
+          { type: 'publishers', id: 'pub1', attributes: { name: 'Pub', website: null, about: null, created_at: null, updated_at: null } },
+          media('ph1'),
+          media('ph2'),
+        ],
+      }),
+    ]);
+
+    const product = await client.getProduct('prod-uuid', ['categories', 'publishers', 'photos', 'screenshots']);
+
+    expect(mock.requests[0]!.query.include).toBe('categories,publishers,photos,screenshots');
+    expect(product.categories).toHaveLength(1);
+    expect(product.categories![0]!.name).toBe('Action');
+    expect(product.publishers![0]!.name).toBe('Pub');
+    expect(product.photos!.map((p) => p.id)).toEqual(['ph1', 'ph2']);
+    expect(product.screenshots).toEqual([]);
+    // Not requested => key absent
+    expect('developers' in product).toBe(false);
+    expect(product.platforms).toBeUndefined();
+  });
+
+  test('getProduct without includes sends no include param', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({ data: { id: 'prod-uuid', type: 'products', attributes: productAttributes('Test Game') } }),
+    ]);
+
+    const product = await client.getProduct('prod-uuid');
+
+    expect(mock.requests[0]!.query).not.toHaveProperty('include');
+    expect(product).not.toHaveProperty('categories');
+  });
+
+  test('getProducts with includes', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: [
+          { id: 'p1', type: 'products', attributes: productAttributes('A'), relationships: { platforms: { data: [{ type: 'product-platforms', id: 'pl1' }] } } },
+          { id: 'p2', type: 'products', attributes: productAttributes('B'), relationships: { platforms: { data: [{ type: 'product-platforms', id: 'pl1' }] } } },
+        ],
+        included: [{ type: 'product-platforms', id: 'pl1', attributes: { name: 'Steam', created_at: null, updated_at: null } }],
+        ...paginatedMeta(1, 15, 2),
+      }),
+    ]);
+
+    const result = await client.getProducts({ search: 'x' }, 1, 15, null, ['platforms']);
+
+    expect(mock.requests[0]!.query.include).toBe('platforms');
+    expect(mock.requests[0]!.query['filter[search]']).toBe('x');
+    expect(result.data[0]!.platforms![0]!.name).toBe('Steam');
+    expect(result.data[1]!.platforms![0]!.name).toBe('Steam');
+  });
+
+  test('getOrder with order-items include', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: {
+          id: 'order-uuid', type: 'orders', attributes: orderAttributes(),
+          relationships: { 'order-items': { data: [{ type: 'order-items', id: 'oi1' }, { type: 'order-items', id: 'oi2' }] } },
+        },
+        included: [
+          { type: 'order-items', id: 'oi1', attributes: orderItemAttributes() },
+          { type: 'order-items', id: 'oi2', attributes: orderItemAttributes() },
+        ],
+      }),
+    ]);
+
+    const order = await client.getOrder('order-uuid', ['order-items']);
+
+    expect(mock.requests[0]!.query.include).toBe('order-items');
+    expect(order.orderItems!.map((i) => i.id)).toEqual(['oi1', 'oi2']);
+    expect(order.orderItems![0]).not.toHaveProperty('order');
+  });
+
+  test('getOrders with order-items include', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: [
+          { id: 'o1', type: 'orders', attributes: orderAttributes(), relationships: { 'order-items': { data: [{ type: 'order-items', id: 'oi1' }] } } },
+        ],
+        included: [{ type: 'order-items', id: 'oi1', attributes: orderItemAttributes() }],
+        ...paginatedMeta(),
+      }),
+    ]);
+
+    const result = await client.getOrders({}, 1, 15, '-order_date', ['order-items']);
+
+    expect(mock.requests[0]!.query.include).toBe('order-items');
+    expect(result.data[0]!.orderItems![0]!.id).toBe('oi1');
+  });
+
+  test('getOrderItems with order include', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: [
+          { id: 'oi1', type: 'order-items', attributes: orderItemAttributes(), relationships: { order: { data: { type: 'orders', id: 'order-uuid' } } } },
+        ],
+        included: [{ type: 'orders', id: 'order-uuid', attributes: orderAttributes('ORD-777') }],
+        ...paginatedMeta(),
+      }),
+    ]);
+
+    const result = await client.getOrderItems('order-uuid', 1, 15, ['order']);
+
+    expect(mock.requests[0]!.query.include).toBe('order');
+    expect(result.data[0]!.order!.code).toBe('ORD-777');
+  });
+
+  test('getAllOrderItems', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: [
+          { id: 'oi1', type: 'order-items', attributes: orderItemAttributes(), relationships: { order: { data: { type: 'orders', id: 'o1' } } } },
+          { id: 'oi2', type: 'order-items', attributes: orderItemAttributes(), relationships: { order: { data: { type: 'orders', id: 'o2' } } } },
+        ],
+        included: [
+          { type: 'orders', id: 'o1', attributes: orderAttributes('ORD-1') },
+          { type: 'orders', id: 'o2', attributes: orderAttributes('ORD-2') },
+        ],
+        ...paginatedMeta(2, 50, 2, 2),
+      }),
+    ]);
+
+    const result = await client.getAllOrderItems(2, 50, '-created_at', ['order']);
+
+    expect(mock.requests[0]).toMatchObject({
+      method: 'GET',
+      endpoint: 'order-items',
+      query: { 'page[number]': 2, 'page[size]': 50, sort: '-created_at', include: 'order' },
+    });
+    expect(result.data.map((i) => i.order!.code)).toEqual(['ORD-1', 'ORD-2']);
+  });
+
+  test('getOrderItem', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: { id: 'oi1', type: 'order-items', attributes: orderItemAttributes(), relationships: { order: { data: { type: 'orders', id: 'o1' } } } },
+        included: [{ type: 'orders', id: 'o1', attributes: orderAttributes('ORD-9') }],
+      }),
+    ]);
+
+    const item = await client.getOrderItem('oi1', ['order']);
+
+    expect(mock.requests[0]!.endpoint).toBe('order-items/oi1');
+    expect(mock.requests[0]!.query.include).toBe('order');
+    expect(item.id).toBe('oi1');
+    expect(item.order!.code).toBe('ORD-9');
+  });
+
+  test('getOrderItem without include', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({ data: { id: 'oi1', type: 'order-items', attributes: orderItemAttributes() } }),
+    ]);
+
+    const item = await client.getOrderItem('oi1');
+
+    expect(mock.requests[0]!.query).not.toHaveProperty('include');
+    expect(item.price).toBe(100);
+    expect(item).not.toHaveProperty('order');
+  });
+
+  test('getOrderItem with order requested but empty yields null', async () => {
+    const { client } = createClientWithMock([
+      jsonResponse({ data: { id: 'oi1', type: 'order-items', attributes: orderItemAttributes(), relationships: { order: { data: null } } } }),
+    ]);
+
+    const item = await client.getOrderItem('oi1', ['order']);
+
+    expect(item.order).toBeNull();
+  });
+
+  test('getCategories with includes resolves from primary data', async () => {
+    // Per JSON:API, a resource already in primary data is not repeated in `included`.
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: [
+          {
+            id: 'c1', type: 'product-categories', attributes: { name: 'Action', parent_id: null, child_ids: ['c2', 'c3'] },
+            relationships: {
+              parent: { data: null },
+              children: { data: [{ type: 'product-categories', id: 'c2' }, { type: 'product-categories', id: 'c3' }] },
+            },
+          },
+          {
+            id: 'c2', type: 'product-categories', attributes: { name: 'Shooter', parent_id: 'c1', child_ids: [] },
+            relationships: { parent: { data: { type: 'product-categories', id: 'c1' } }, children: { data: [] } },
+          },
+        ],
+        included: [{ type: 'product-categories', id: 'c3', attributes: { name: 'Platformer', parent_id: 'c1', child_ids: [] } }],
+        ...paginatedMeta(1, 15, 2),
+      }),
+    ]);
+
+    const result = await client.getCategories(1, 15, null, ['parent', 'children']);
+
+    expect(mock.requests[0]!.query.include).toBe('parent,children');
+    const [action, shooter] = result.data;
+    expect(action!.parent).toBeNull();
+    expect(action!.children!.map((c) => c.name)).toEqual(['Shooter', 'Platformer']);
+    expect(shooter!.parent!.name).toBe('Action');
+    expect(shooter!.children).toEqual([]);
+  });
+
+  test('getCategory', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: {
+          id: 'c2', type: 'product-categories', attributes: { name: 'Shooter', parent_id: 'c1', child_ids: ['c3'] },
+          relationships: {
+            parent: { data: { type: 'product-categories', id: 'c1' } },
+            children: { data: [{ type: 'product-categories', id: 'c3' }] },
+          },
+        },
+        included: [
+          { type: 'product-categories', id: 'c1', attributes: { name: 'Action', parent_id: null, child_ids: ['c2'] } },
+          { type: 'product-categories', id: 'c3', attributes: { name: 'Tactical', parent_id: 'c2', child_ids: [] } },
+        ],
+      }),
+    ]);
+
+    const category = await client.getCategory('c2', ['parent', 'children']);
+
+    expect(mock.requests[0]!.endpoint).toBe('product-categories/c2');
+    expect(mock.requests[0]!.query.include).toBe('parent,children');
+    expect(category.name).toBe('Shooter');
+    expect(category.parent!.name).toBe('Action');
+    expect(category.children![0]!.name).toBe('Tactical');
+  });
+
+  test('getProductCategories with include', async () => {
+    const { client, mock } = createClientWithMock([
+      jsonResponse({
+        data: [
+          {
+            id: 'c2', type: 'product-categories', attributes: { name: 'Shooter', parent_id: 'c1', child_ids: [] },
+            relationships: { parent: { data: { type: 'product-categories', id: 'c1' } } },
+          },
+        ],
+        included: [{ type: 'product-categories', id: 'c1', attributes: { name: 'Action', parent_id: null, child_ids: ['c2'] } }],
+        ...paginatedMeta(),
+      }),
+    ]);
+
+    const result = await client.getProductCategories('prod-uuid', 1, 15, ['parent']);
+
+    expect(mock.requests[0]!.query.include).toBe('parent');
+    expect(result.data[0]!.parent!.name).toBe('Action');
+    expect(result.data[0]).not.toHaveProperty('children');
+  });
+
+  test('invalid include throws before any request', async () => {
+    const { client, mock } = createClientWithMock([]);
+
+    // @ts-expect-error 'order' is not a product include
+    await expect(client.getProduct('prod-uuid', ['categories', 'order'])).rejects.toThrow('Invalid include(s): order');
+    // @ts-expect-error 'products' is not an order include
+    await expect(client.getOrders({}, 1, 15, '-order_date', ['products'])).rejects.toThrow('Invalid include(s): products');
+    expect(mock.requests).toHaveLength(0);
+  });
+
+  test('include constants are exported', () => {
+    expect(PRODUCT_INCLUDES).toContain('screenshots');
+    expect(UcubixClient.ORDER_INCLUDES).toEqual(['order-items']);
+    expect(UcubixClient.ORDER_ITEM_INCLUDES).toEqual(['order']);
+    expect(UcubixClient.CATEGORY_INCLUDES).toEqual(['parent', 'children']);
   });
 });
 

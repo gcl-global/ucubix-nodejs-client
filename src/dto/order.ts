@@ -1,4 +1,5 @@
 import { OrderStatus } from '../enums/order-status.js';
+import type { OrderItem } from './order-item.js';
 
 export interface Order {
   readonly id: string;
@@ -17,6 +18,9 @@ export interface Order {
   readonly deliveredAt: string | null;
   readonly distributionModel: string | null;
   readonly rejectionNote: string | null;
+
+  /** Only present when requested via `include: ['order-items']` */
+  readonly orderItems?: OrderItem[];
 }
 
 export function getOrderStatus(order: Order): OrderStatus {

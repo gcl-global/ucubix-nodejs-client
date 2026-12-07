@@ -6,18 +6,28 @@ interface MockResponse {
   body?: unknown;
 }
 
+export interface RecordedRequest {
+  method: string;
+  endpoint: string;
+  query: Record<string, string | number>;
+  body?: unknown;
+}
+
 export class MockHttpClient implements HttpClient {
   private responses: MockResponse[];
+  readonly requests: RecordedRequest[] = [];
 
   constructor(responses: MockResponse[] = []) {
     this.responses = responses;
   }
 
   async request(
-    _method: string,
-    _endpoint: string,
-    _options?: { query?: Record<string, string | number>; body?: unknown },
+    method: string,
+    endpoint: string,
+    options?: { query?: Record<string, string | number>; body?: unknown },
   ): Promise<HttpResponse> {
+    this.requests.push({ method, endpoint, query: options?.query ?? {}, body: options?.body });
+
     if (this.responses.length === 0) {
       throw new Error('No more mock responses');
     }

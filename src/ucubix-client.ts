@@ -23,7 +23,7 @@ import { RateLimitError } from './exceptions/rate-limit-error.js';
 import { ValidationError } from './exceptions/validation-error.js';
 import { SlidingWindowRateLimiter } from './rate-limit/sliding-window-rate-limiter.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.2.0';
 export const DEFAULT_BASE_URL = 'https://ucubix.com/api/v1/';
 
 const PRODUCT_FILTERS = ['search', 'category', 'publisher', 'developer', 'franchise', 'platform'] as const;
@@ -31,6 +31,19 @@ const ORDER_FILTERS = ['code', 'external_reference'] as const;
 
 type ProductFilter = (typeof PRODUCT_FILTERS)[number];
 type OrderFilter = (typeof ORDER_FILTERS)[number];
+
+export const PRODUCT_INCLUDES = ['categories', 'publishers', 'developers', 'franchises', 'platforms', 'photos', 'screenshots'] as const;
+export const ORDER_INCLUDES = ['order-items'] as const;
+export const ORDER_ITEM_INCLUDES = ['order'] as const;
+export const CATEGORY_INCLUDES = ['parent', 'children'] as const;
+
+export type ProductInclude = (typeof PRODUCT_INCLUDES)[number];
+export type OrderInclude = (typeof ORDER_INCLUDES)[number];
+export type OrderItemInclude = (typeof ORDER_ITEM_INCLUDES)[number];
+export type CategoryInclude = (typeof CATEGORY_INCLUDES)[number];
+
+/** Resource objects of a compound document, keyed by "type:id" */
+type IncludedIndex = Map<string, JsonData>;
 
 export interface HttpResponse {
   statusCode: number;
@@ -67,6 +80,10 @@ export interface RateLimitState {
 export class UcubixClient {
   static readonly VERSION = VERSION;
   static readonly DEFAULT_BASE_URL = DEFAULT_BASE_URL;
+  static readonly PRODUCT_INCLUDES = PRODUCT_INCLUDES;
+  static readonly ORDER_INCLUDES = ORDER_INCLUDES;
+  static readonly ORDER_ITEM_INCLUDES = ORDER_ITEM_INCLUDES;
+  static readonly CATEGORY_INCLUDES = CATEGORY_INCLUDES;
 
   private readonly apiKey: string;
   private readonly baseUrl: string;
@@ -116,19 +133,25 @@ export class UcubixClient {
     page = 1,
     perPage = 15,
     sort: string | null = null,
+    include: ProductInclude[] = [],
   ): Promise<PaginatedResponse<Product>> {
     this.validateFilters(filters, PRODUCT_FILTERS as unknown as string[]);
 
     const query = this.buildPaginationQuery(page, perPage, sort);
     this.applyFilters(query, filters);
+    this.applyIncludes(query, include, PRODUCT_INCLUDES);
 
     const response = await this.doGet('products', query);
-    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseProduct(item));
+    const included = this.indexIncluded(response);
+    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseProduct(item, include, included));
   }
 
-  async getProduct(id: string): Promise<Product> {
-    const response = await this.doGet(`products/${id}`);
-    return this.parseProduct(response.data);
+  async getProduct(id: string, include: ProductInclude[] = []): Promise<Product> {
+    const query: Record<string, string | number> = {};
+    this.applyIncludes(query, include, PRODUCT_INCLUDES);
+
+    const response = await this.doGet(`products/${id}`, query);
+    return this.parseProduct(response.data, include, this.indexIncluded(response));
   }
 
   async getProductPhotos(id: string, page = 1, perPage = 15): Promise<PaginatedResponse<Media>> {
@@ -143,10 +166,18 @@ export class UcubixClient {
     return this.parsePaginatedResponse(response, (item: JsonData) => this.parseMedia(item));
   }
 
-  async getProductCategories(id: string, page = 1, perPage = 15): Promise<PaginatedResponse<Category>> {
+  async getProductCategories(
+    id: string,
+    page = 1,
+    perPage = 15,
+    include: CategoryInclude[] = [],
+  ): Promise<PaginatedResponse<Category>> {
     const query = this.buildPaginationQuery(page, perPage);
+    this.applyIncludes(query, include, CATEGORY_INCLUDES);
+
     const response = await this.doGet(`products/${id}/categories`, query);
-    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseCategory(item));
+    const included = this.indexIncluded(response);
+    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseCategory(item, include, included));
   }
 
   async getProductPublishers(id: string, page = 1, perPage = 15): Promise<PaginatedResponse<Publisher>> {
@@ -182,25 +213,65 @@ export class UcubixClient {
     page = 1,
     perPage = 15,
     sort = '-order_date',
+    include: OrderInclude[] = [],
   ): Promise<PaginatedResponse<Order>> {
     this.validateFilters(filters, ORDER_FILTERS as unknown as string[]);
 
     const query = this.buildPaginationQuery(page, perPage, sort);
     this.applyFilters(query, filters);
+    this.applyIncludes(query, include, ORDER_INCLUDES);
 
     const response = await this.doGet('orders', query);
-    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseOrder(item));
+    const included = this.indexIncluded(response);
+    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseOrder(item, include, included));
   }
 
-  async getOrder(id: string): Promise<Order> {
-    const response = await this.doGet(`orders/${id}`);
-    return this.parseOrder(response.data);
+  async getOrder(id: string, include: OrderInclude[] = []): Promise<Order> {
+    const query: Record<string, string | number> = {};
+    this.applyIncludes(query, include, ORDER_INCLUDES);
+
+    const response = await this.doGet(`orders/${id}`, query);
+    return this.parseOrder(response.data, include, this.indexIncluded(response));
   }
 
-  async getOrderItems(orderId: string, page = 1, perPage = 15): Promise<PaginatedResponse<OrderItem>> {
+  async getOrderItems(
+    orderId: string,
+    page = 1,
+    perPage = 15,
+    include: OrderItemInclude[] = [],
+  ): Promise<PaginatedResponse<OrderItem>> {
     const query = this.buildPaginationQuery(page, perPage);
+    this.applyIncludes(query, include, ORDER_ITEM_INCLUDES);
+
     const response = await this.doGet(`orders/${orderId}/order-items`, query);
-    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseOrderItem(item));
+    const included = this.indexIncluded(response);
+    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseOrderItem(item, include, included));
+  }
+
+  /**
+   * Order items across all orders of the organisation.
+   * @param sort id, created_at, updated_at, fulfilled_at (prefix with - for descending)
+   */
+  async getAllOrderItems(
+    page = 1,
+    perPage = 15,
+    sort: string | null = null,
+    include: OrderItemInclude[] = [],
+  ): Promise<PaginatedResponse<OrderItem>> {
+    const query = this.buildPaginationQuery(page, perPage, sort);
+    this.applyIncludes(query, include, ORDER_ITEM_INCLUDES);
+
+    const response = await this.doGet('order-items', query);
+    const included = this.indexIncluded(response);
+    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseOrderItem(item, include, included));
+  }
+
+  async getOrderItem(id: string, include: OrderItemInclude[] = []): Promise<OrderItem> {
+    const query: Record<string, string | number> = {};
+    this.applyIncludes(query, include, ORDER_ITEM_INCLUDES);
+
+    const response = await this.doGet(`order-items/${id}`, query);
+    return this.parseOrderItem(response.data, include, this.indexIncluded(response));
   }
 
   async createOrder(
@@ -256,10 +327,26 @@ export class UcubixClient {
   // Catalog Dictionaries
   // =========================================================================
 
-  async getCategories(page = 1, perPage = 15, sort: string | null = null): Promise<PaginatedResponse<Category>> {
+  async getCategories(
+    page = 1,
+    perPage = 15,
+    sort: string | null = null,
+    include: CategoryInclude[] = [],
+  ): Promise<PaginatedResponse<Category>> {
     const query = this.buildPaginationQuery(page, perPage, sort);
+    this.applyIncludes(query, include, CATEGORY_INCLUDES);
+
     const response = await this.doGet('product-categories', query);
-    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseCategory(item));
+    const included = this.indexIncluded(response);
+    return this.parsePaginatedResponse(response, (item: JsonData) => this.parseCategory(item, include, included));
+  }
+
+  async getCategory(id: string, include: CategoryInclude[] = []): Promise<Category> {
+    const query: Record<string, string | number> = {};
+    this.applyIncludes(query, include, CATEGORY_INCLUDES);
+
+    const response = await this.doGet(`product-categories/${id}`, query);
+    return this.parseCategory(response.data, include, this.indexIncluded(response));
   }
 
   async getPublishers(page = 1, perPage = 15, sort: string | null = null): Promise<PaginatedResponse<Publisher>> {
@@ -352,7 +439,7 @@ export class UcubixClient {
   // Response parsers
   // =========================================================================
 
-  private parseProduct(data: JsonData): Product {
+  private parseProduct(data: JsonData, include: readonly string[] = [], included: IncludedIndex = new Map()): Product {
     const a = data.attributes;
 
     const pricing: RegionalPricing[] = [];
@@ -396,7 +483,7 @@ export class UcubixClient {
       };
     }
 
-    return {
+    const product: Product = {
       id: data.id,
       name: a.name,
       summary: a.summary,
@@ -407,11 +494,21 @@ export class UcubixClient {
       regionalPricing: pricing,
       metadata,
     };
+
+    return this.attachRelations(product, {
+      categories: this.resolveToMany(data, 'categories', include, included, (r) => this.parseCategory(r)),
+      publishers: this.resolveToMany(data, 'publishers', include, included, (r) => this.parsePublisher(r)),
+      developers: this.resolveToMany(data, 'developers', include, included, (r) => this.parseDeveloper(r)),
+      franchises: this.resolveToMany(data, 'franchises', include, included, (r) => this.parseFranchise(r)),
+      platforms: this.resolveToMany(data, 'platforms', include, included, (r) => this.parsePlatform(r)),
+      photos: this.resolveToMany(data, 'photos', include, included, (r) => this.parseMedia(r)),
+      screenshots: this.resolveToMany(data, 'screenshots', include, included, (r) => this.parseMedia(r)),
+    });
   }
 
-  private parseOrder(data: JsonData): Order {
+  private parseOrder(data: JsonData, include: readonly string[] = [], included: IncludedIndex = new Map()): Order {
     const a = data.attributes;
-    return {
+    const order: Order = {
       id: data.id,
       code: a.code,
       externalReference: a.external_reference,
@@ -429,6 +526,10 @@ export class UcubixClient {
       distributionModel: a.distribution_model,
       rejectionNote: a.rejection_note,
     };
+
+    return this.attachRelations(order, {
+      orderItems: this.resolveToMany(data, 'order-items', include, included, (r) => this.parseOrderItem(r)),
+    });
   }
 
   private parseCustomOrderResponse(o: JsonData): Order {
@@ -452,9 +553,9 @@ export class UcubixClient {
     };
   }
 
-  private parseOrderItem(data: JsonData): OrderItem {
+  private parseOrderItem(data: JsonData, include: readonly string[] = [], included: IncludedIndex = new Map()): OrderItem {
     const a = data.attributes;
-    return {
+    const item: OrderItem = {
       id: data.id,
       price: Number(a.price),
       countryCode: a.country_code,
@@ -463,6 +564,10 @@ export class UcubixClient {
       createdAt: a.created_at,
       updatedAt: a.updated_at,
     };
+
+    return this.attachRelations(item, {
+      order: this.resolveToOne(data, 'order', include, included, (r) => this.parseOrder(r)),
+    });
   }
 
   private parseLicenseKey(data: JsonData): LicenseKey {
@@ -487,9 +592,14 @@ export class UcubixClient {
     };
   }
 
-  private parseCategory(data: JsonData): Category {
+  private parseCategory(data: JsonData, include: readonly string[] = [], included: IncludedIndex = new Map()): Category {
     const a = data.attributes;
-    return { id: data.id, name: a.name, parentId: a.parent_id, childIds: a.child_ids };
+    const category: Category = { id: data.id, name: a.name, parentId: a.parent_id, childIds: a.child_ids };
+
+    return this.attachRelations(category, {
+      parent: this.resolveToOne(data, 'parent', include, included, (r) => this.parseCategory(r)),
+      children: this.resolveToMany(data, 'children', include, included, (r) => this.parseCategory(r)),
+    });
   }
 
   private parsePublisher(data: JsonData): Publisher {
@@ -510,6 +620,74 @@ export class UcubixClient {
   private parseFranchise(data: JsonData): Franchise {
     const a = data.attributes;
     return { id: data.id, name: a.name, createdAt: a.created_at };
+  }
+
+  // =========================================================================
+  // Compound documents (?include=)
+  // =========================================================================
+
+  /**
+   * Index every resource object in the document by "type:id".
+   *
+   * Primary data is indexed too: per JSON:API, a resource that already appears in
+   * `data` is not repeated in `included` (e.g. a category whose parent is on the same page).
+   */
+  private indexIncluded(response: JsonData): IncludedIndex {
+    const primary = response.data == null ? [] : Array.isArray(response.data) ? response.data : [response.data];
+    const index: IncludedIndex = new Map();
+
+    for (const resource of [...primary, ...(response.included ?? [])]) {
+      if (resource?.type == null || resource?.id == null) continue;
+      const key = `${resource.type}:${resource.id}`;
+      if (!index.has(key)) index.set(key, resource);
+    }
+
+    return index;
+  }
+
+  /** Returns undefined when the relationship was not requested. */
+  private resolveToMany<T>(
+    data: JsonData,
+    relationship: string,
+    include: readonly string[],
+    included: IncludedIndex,
+    parser: (resource: JsonData) => T,
+  ): T[] | undefined {
+    if (!include.includes(relationship)) return undefined;
+
+    const identifiers: JsonData[] = data.relationships?.[relationship]?.data ?? [];
+    const resources: T[] = [];
+    for (const identifier of identifiers) {
+      const resource = included.get(`${identifier.type}:${identifier.id}`);
+      if (resource !== undefined) resources.push(parser(resource));
+    }
+    return resources;
+  }
+
+  /** Returns undefined when the relationship was not requested, null when it is empty. */
+  private resolveToOne<T>(
+    data: JsonData,
+    relationship: string,
+    include: readonly string[],
+    included: IncludedIndex,
+    parser: (resource: JsonData) => T,
+  ): T | null | undefined {
+    if (!include.includes(relationship)) return undefined;
+
+    const identifier = data.relationships?.[relationship]?.data ?? null;
+    if (identifier === null) return null;
+
+    const resource = included.get(`${identifier.type}:${identifier.id}`);
+    return resource !== undefined ? parser(resource) : null;
+  }
+
+  /** Adds only the relations that were requested, so unrequested keys stay absent. */
+  private attachRelations<T extends object>(target: T, relations: { [K in keyof T]?: T[K] }): T {
+    const result: Record<string, unknown> = { ...(target as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(relations)) {
+      if (value !== undefined) result[key] = value;
+    }
+    return result as T;
   }
 
   private parsePaginatedResponse<T>(response: JsonData, mapper: (item: JsonData) => T): PaginatedResponse<T> {
@@ -731,6 +909,17 @@ export class UcubixClient {
     if (invalid.length > 0) {
       throw new Error(`Invalid filter(s): ${invalid.join(', ')}. Allowed: ${allowed.join(', ')}`);
     }
+  }
+
+  private applyIncludes(query: Record<string, string | number>, include: readonly string[], allowed: readonly string[]): void {
+    if (include.length === 0) return;
+
+    const invalid = include.filter((i) => !allowed.includes(i));
+    if (invalid.length > 0) {
+      throw new Error(`Invalid include(s): ${invalid.join(', ')}. Allowed: ${allowed.join(', ')}`);
+    }
+
+    query.include = [...new Set(include)].join(',');
   }
 
   private applyFilters(query: Record<string, string | number>, filters: Record<string, unknown>): void {
